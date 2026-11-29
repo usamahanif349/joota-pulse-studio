@@ -15,3 +15,16 @@ from youtube import router as youtube_router
 from schedules import router as schedules_router
 app.include_router(youtube_router)
 app.include_router(schedules_router)
+
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from auth import router as auth_router
+
+app.include_router(auth_router)
+STATIC = Path(__file__).resolve().parent / "static"
+app.mount("/assets",StaticFiles(directory=STATIC),name="assets")
+
+@app.get("/",include_in_schema=False)
+def dashboard():
+    return FileResponse(STATIC/"index.html",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
