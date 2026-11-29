@@ -3,3 +3,9 @@ uvicorn>=0.34,<1
 pydantic-settings>=2.7,<3
 pytest>=8,<10
 httpx>=0.28,<1
+boto3>=1.35,<2
+python-multipart>=0.0.18,<1
+
+cryptography>=44,<49
+google-api-python-client>=2.160,<3
+google-auth>=2.38,<3
