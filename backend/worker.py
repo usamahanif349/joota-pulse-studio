@@ -18,12 +18,20 @@ def patch(post,values):
     return db("PATCH","scheduled_posts",{"id":"eq."+post["id"],"user_id":"eq."+post["user_id"]},values)
 
 def log(post,event,message):
-    db("POST","publish_logs",data={"user_id":post["user_id"],"scheduled_post_id":post["id"],"event":event,"message":message})
+    # An activity-log outage must not change a completed upload outcome.
+    try:
+        db("POST","publish_logs",data={"user_id":post["user_id"],"scheduled_post_id":post["id"],"event":event,"message":message})
+    except Exception:
+        logging.warning("Could not persist publication activity: %s", event)
 
 def process(post):
     claimed=db("PATCH","scheduled_posts",{"id":"eq."+post["id"],"status":"eq.scheduled","scheduled_at":"lte."+now()},{"status":"uploading","claimed_at":now(),"attempts":post["attempts"]+1})
     if not claimed: return
+    # PATCH returns the current, atomically claimed row; the queue snapshot may
+    # predate an edit to metadata, channel, video, or publication visibility.
+    post=claimed[0]
     started=False
+    vid=None
     try:
         if post.get("made_for_kids") is None: raise ValueError("Audience designation required")
         channel=owned("youtube_channels",post["user_id"],post["channel_id"])
@@ -49,7 +57,10 @@ def process(post):
                     log(post,"warning","Video uploaded; custom thumbnail could not be set.")
             log(post,"uploaded","YouTube accepted video; awaiting processing.")
     except Exception as exc:
-        patch(post,{"status":"needs_review" if started else "failed","last_error":type(exc).__name__})
+        values={"status":"needs_review" if started else "failed","last_error":type(exc).__name__}
+        if vid:
+            values.update(youtube_video_id=vid,youtube_url="https://www.youtube.com/watch?v="+vid)
+        patch(post,values)
         log(post,"error","Upload outcome requires review." if started else "Pre-upload failure; check credentials and media.")
 
 def reconcile(post):
@@ -63,7 +74,8 @@ def reconcile(post):
             if status.get("privacyStatus")!=post["visibility"]:
                 patch(post,{"status":"needs_review","last_error":"YouTube visibility differs from request"})
             else:
-                patch(post,{"status":"published","published_at":now()})
+                patch(post,{"status":"published","published_at":now(),"last_error":None})
+                log(post,"published","YouTube processing completed with the requested visibility.")
         elif status.get("uploadStatus") in ("failed","rejected","deleted"):
             patch(post,{"status":"failed","last_error":"YouTube rejected or failed processing"})
     except Exception:
