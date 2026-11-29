@@ -30,6 +30,8 @@ class RenderBrief(BaseModel):
     layout:Literal["landscape","portrait"]="landscape"
     theme:Literal["forest","studio","minimal"]="forest"
     caption:str=Field(default="Product showcase",max_length=70)
+    motion:Literal["zoom","drift","still"]="zoom"
+    seconds_per_image:Literal[3,4,5]=3
     authorized:bool=False
 
 def enabled(user):
@@ -38,7 +40,7 @@ def enabled(user):
 
 @router.get("/capabilities")
 def capabilities(user:User):
-    return {"enabled":enabled(user),"max_images":4,"seconds_per_image":3}
+    return {"enabled":enabled(user),"max_images":4,"seconds_per_image":3,"durations":[3,4,5],"motions":["zoom","drift","still"]}
 
 def fit_text(draw,text,font_path,size,width):
     text=" ".join(text.split())
@@ -52,34 +54,67 @@ def fit_text(draw,text,font_path,size,width):
         text=text[:-1]
     return text+"…",font
 
+def photo_region(layout):
+    return (48,212,624,760) if layout=="portrait" else (570,64,650,592)
+
 def make_slide(source,destination,name,brand,caption,layout,theme,index,total):
     w,h=(720,1280) if layout=="portrait" else (1280,720)
     bg,fg,accent={"forest":("#14271c","#f2f6ed","#c9ef8b"),"studio":("#171b29","#ffffff","#a9c4ff"),"minimal":("#f5f1e8","#20251f","#47694b")}[theme]
     canvas=Image.new("RGB",(w,h),bg)
     draw=ImageDraw.Draw(canvas)
-    margin=48
-    draw.rounded_rectangle((margin,margin,w-margin,h-margin),radius=28,outline=accent,width=2)
+    px,py,pw,ph=photo_region(layout)
+    # A padded photo stage keeps the original image visible during mild camera motion.
+    card_bg={"forest":"#20382a","studio":"#252d40","minimal":"#e4e1d8"}[theme]
+    draw.rectangle((px,py,px+pw-1,py+ph-1),fill=card_bg)
     with Image.open(source) as original:
         if original.width*original.height>24_000_000:
             raise ValueError("Image too large")
         image=ImageOps.exif_transpose(original).convert("RGBA")
-        image.thumbnail((w-2*margin-40,h-260),Image.Resampling.LANCZOS)
-        canvas.paste(image,((w-image.width)//2,110+(h-260-image.height)//2),image)
-    for text,font_path,size,y,color in [(brand,BOLD,26,62,accent),(name,BOLD,38,h-140,fg),(caption,FONT,23,h-88,fg)]:
-        label,font=fit_text(draw,text,font_path,size,w-2*margin-30)
-        draw.text((margin+18,y),label,font=font,fill=color)
+        image.thumbnail((int(pw*.82),int(ph*.82)),Image.Resampling.LANCZOS)
+        canvas.paste(image,(px+(pw-image.width)//2,py+(ph-image.height)//2),image)
+    def text(value,y,size,font_path,color,width,x=48):
+        label,font=fit_text(draw,str(value),font_path,size,width)
+        draw.text((x,y),label,font=font,fill=color)
+    if layout=="portrait":
+        text(brand,52,32,BOLD,accent,624)
+        text("PRODUCT SHOWCASE",108,20,FONT,fg,624)
+        text(name,1008,46,BOLD,fg,624)
+        text(caption,1080,28,FONT,fg,624)
+        line_y=1180
+        text(f"{index+1:02d} / {total:02d}",1200,22,BOLD,accent,624)
+    else:
+        text(brand,66,30,BOLD,accent,470)
+        text("PRODUCT SHOWCASE",120,18,FONT,fg,470)
+        text(name,264,48,BOLD,fg,470)
+        text(caption,338,27,FONT,fg,470)
+        line_y=588
+        text(f"{index+1:02d} / {total:02d}",608,20,BOLD,accent,470)
+    draw.rectangle((48,line_y, min(48+(470 if layout=="landscape" else 624),w-48),line_y+2),fill=accent)
     canvas.save(destination,"PNG")
 
-def render_slides(slides,output):
-    # Every image receives exactly 72 frames (3 seconds at 24 fps).
-    # Fade only the slide; preserve source product geometry and typography.
+def render_slides(slides,output,layout="landscape",motion="zoom",seconds=3):
     root=Path(output).parent
     parts=[]
-    deadline=time.monotonic()+35
+    frames=24*seconds
+    deadline=time.monotonic()+55
+    x,y,w,h=photo_region(layout)
     for i,slide in enumerate(slides):
         part=root/f"part-{i}.mp4"
-        cmd=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-y","-loop","1","-framerate","24","-i",str(slide),
-             "-frames:v","72","-vf","fade=t=in:st=0:d=0.18,fade=t=out:st=2.82:d=0.18","-an","-c:v","libx264","-preset","ultrafast","-crf","23","-pix_fmt","yuv420p","-threads","2",str(part)]
+        fade=f"fade=t=in:st=0:d=0.22,fade=t=out:st={seconds-.22}:d=0.22"
+        cmd=["ffmpeg","-nostdin","-hide_banner","-loglevel","error","-y","-loop","1","-framerate","24","-i",str(slide)]
+        if motion=="still":
+            cmd+=["-vf",fade]
+        else:
+            # Camera motion applies to the photo only; text remains stationary.
+            progress=f"on/{frames-1}"
+            z=f"1+0.09*({progress})" if motion=="zoom" else "1.10"
+            xpos="iw/2-iw/zoom/2" if motion=="zoom" else f"(iw-iw/zoom)*({progress})"
+            ypos="ih/2-ih/zoom/2"
+            graph=(f"[0:v]split=2[base][photo];[photo]crop={w}:{h}:{x}:{y},"
+                   f"scale={w*2}:{h*2},zoompan=z='{z}':x='{xpos}':y='{ypos}':d={frames}:s={w}x{h}:fps=24[motion];"
+                   f"[base][motion]overlay={x}:{y},{fade}[out]")
+            cmd+=["-filter_complex_threads","1","-filter_complex",graph,"-map","[out]"]
+        cmd+=["-frames:v",str(frames),"-an","-c:v","libx264","-preset","ultrafast","-crf","22","-pix_fmt","yuv420p","-threads","2",str(part)]
         subprocess.run(cmd,check=True,timeout=max(1,deadline-time.monotonic()),capture_output=True)
         parts.append(part)
     manifest=root/"concat.txt"
@@ -132,14 +167,14 @@ def create_video(brief:RenderBrief,user:User):
                 make_slide(source,slide,product["name"],brand,brief.caption,brief.layout,brief.theme,index,len(rows))
                 slides.append(slide)
             output=root/"showcase.mp4"
-            render_slides(slides,output)
+            render_slides(slides,output,brief.layout,brief.motion,brief.seconds_per_image)
             key=f"{user}/{brief.product_id}/videos/{uuid4()}.mp4"
             client.upload_file(str(output),bucket,key,ExtraArgs={"ContentType":"video/mp4"})
-            return persist("videos",{"user_id":user,"product_id":str(brief.product_id),"object_key":key,"file_name":"studio-showcase.mp4","file_size":output.stat().st_size,"duration_seconds":3*len(rows),"title":title,"description":"Image-based product showcase rendered in Joota Pulse Studio. Review before publishing.","tags":[]})
+            return persist("videos",{"user_id":user,"product_id":str(brief.product_id),"object_key":key,"file_name":"studio-showcase.mp4","file_size":output.stat().st_size,"duration_seconds":brief.seconds_per_image*len(rows),"title":title,"description":"Image-based product showcase rendered in Joota Pulse Studio. Review before publishing.","tags":[]})
     except HTTPException:
         raise
     except (OSError,ValueError,subprocess.SubprocessError,Image.DecompressionBombError):
-        raise HTTPException(422,"Could not render these images. Try smaller supported images.")
+        raise HTTPException(422,"Could not render these images within the pilot limits. Try fewer images or a shorter duration.")
     except Exception:
         raise HTTPException(502,"Video rendering or storage failed")
     finally:
