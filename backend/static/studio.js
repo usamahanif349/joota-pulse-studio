@@ -6,7 +6,7 @@ function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.
 function action(label,fn){const b=node("button",label);b.type="button";b.onclick=()=>run(fn,b);return b}
 async function run(fn,b){if(b)b.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{if(b)b.disabled=false}}
 let refreshing=null, signingOut=false;
-function clearSession(){session=null;renderEnabled=false;$("render-submit").disabled=true;$("render-form").reset();$("render-images").replaceChildren();$("render-preview").pause();$("render-preview").removeAttribute("src");$("render-preview").load();$("render-preview").hidden=true;$("render-open-media").hidden=true;$("render-result").textContent="Your finished video will appear here and in the media library.";contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
+function clearSession(){session=null;renderEnabled=false;$("render-submit").disabled=true;$("render-form").reset();updateMusicControls();$("render-images").replaceChildren();$("render-preview").pause();$("render-preview").removeAttribute("src");$("render-preview").load();$("render-preview").hidden=true;$("render-open-media").hidden=true;$("render-result").textContent="Your finished video will appear here and in the media library.";contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
 async function refreshSession(){
  if(signingOut)throw Error("Signed out");
  if(!refreshing)refreshing=(async()=>{
@@ -109,6 +109,8 @@ function resetSchedule(){editingSchedule=null;$("schedule-form").reset();$("sche
 async function editSchedule(s){go("calendar");editingSchedule=s.id;const f=$("schedule-form");f.elements.video_id.value=s.video_id;const rows=await selectVideo(false)||[];for(const k of ["channel_id","title","description","visibility"])f.elements[k].value=s[k]??"";f.elements.tags.value=(s.tags||[]).join(", ");f.elements.made_for_kids.value=s.made_for_kids==null?"":String(s.made_for_kids);f.elements.thumbnail_image_id.value=rows.find(i=>i.object_key===s.thumbnail_key)?.id||"";const d=new Date(s.scheduled_at);f.elements.scheduled_at.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$("schedule-heading").textContent="Edit schedule";$("schedule-reset").hidden=false}
 function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(()=>fn(new FormData(e.currentTarget)),e.submitter)}}
 let renderEnabled=false;
+function updateMusicControls(){const slider=$("music-volume");slider.disabled=$("render-music").value==="silent";$("music-volume-label").textContent=slider.value+"%"}
+$("render-music").onchange=updateMusicControls;$("music-volume").oninput=updateMusicControls;
 function showRenderDuration(){const n=$("render-images").querySelectorAll("input:checked").length;const seconds=Number($("render-form").elements.seconds_per_image.value);$("render-duration").textContent=n?n*seconds+" seconds · "+n+" image(s)":"Select images to calculate video length."}
 $("render-form").elements.seconds_per_image.onchange=showRenderDuration;
 async function loadRenderImages(){
@@ -133,7 +135,7 @@ form("render-form",async d=>{
  const ids=d.getAll("image_ids");if(ids.length<1||ids.length>4)throw Error("Choose one to four images.");if(d.has("isolate_product")&&ids.length>2)throw Error("AI product isolation supports up to two images in this pilot.");
  $("render-status").textContent="Rendering and saving your MP4…";
  try{
-  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),composition:d.get("composition"),closing_cta:d.get("closing_cta"),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),isolate_product:d.has("isolate_product"),authorized:d.has("authorized")}});
+  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),composition:d.get("composition"),closing_cta:d.get("closing_cta"),music:d.get("music"),music_volume:Number(d.get("music_volume")??35),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),isolate_product:d.has("isolate_product"),authorized:d.has("authorized")}});
   $("render-result").textContent=v.title+" · "+v.duration_seconds+" seconds · Saved to media library";
   $("render-open-media").hidden=false;
   $("render-status").textContent="Video saved.";
