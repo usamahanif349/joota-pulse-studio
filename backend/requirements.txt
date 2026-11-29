@@ -9,3 +9,5 @@ python-multipart>=0.0.18,<1
 cryptography>=44,<49
 google-api-python-client>=2.160,<3
 google-auth>=2.38,<3
+
+Pillow>=11,<14
