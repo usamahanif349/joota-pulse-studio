@@ -109,17 +109,19 @@ function resetSchedule(){editingSchedule=null;$("schedule-form").reset();$("sche
 async function editSchedule(s){go("calendar");editingSchedule=s.id;const f=$("schedule-form");f.elements.video_id.value=s.video_id;const rows=await selectVideo(false)||[];for(const k of ["channel_id","title","description","visibility"])f.elements[k].value=s[k]??"";f.elements.tags.value=(s.tags||[]).join(", ");f.elements.made_for_kids.value=s.made_for_kids==null?"":String(s.made_for_kids);f.elements.thumbnail_image_id.value=rows.find(i=>i.object_key===s.thumbnail_key)?.id||"";const d=new Date(s.scheduled_at);f.elements.scheduled_at.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$("schedule-heading").textContent="Edit schedule";$("schedule-reset").hidden=false}
 function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(()=>fn(new FormData(e.currentTarget)),e.submitter)}}
 let renderEnabled=false;
+function showRenderDuration(){const n=$("render-images").querySelectorAll("input:checked").length;const seconds=Number($("render-form").elements.seconds_per_image.value);$("render-duration").textContent=n?n*seconds+" seconds · "+n+" image(s)":"Select images to calculate video length."}
+$("render-form").elements.seconds_per_image.onchange=showRenderDuration;
 async function loadRenderImages(){
  const id=$("render-product").value,root=$("render-images");
  root.replaceChildren(node("p",id?"Loading images…":"Choose a product to load its images.","muted"));
- if(!id)return;
+ showRenderDuration();if(!id)return;
  const rows=await request("/api/products/"+id+"/images");
  if($("render-product").value!==id)return;
  root.replaceChildren();
  if(!rows.length){root.append(node("p","Upload product images first.","muted"));return}
  for(const row of rows){
   const label=node("label",null,"render-check"),check=node("input");check.type="checkbox";check.name="image_ids";check.value=row.id;
-  check.onchange=()=>{if(root.querySelectorAll("input:checked").length>4){check.checked=false;notify("Select at most four images.",true)}};
+  check.onchange=()=>{if(root.querySelectorAll("input:checked").length>4){check.checked=false;notify("Select at most four images.",true)}showRenderDuration()};
   label.append(check,node("span",row.angle||row.file_name));root.append(label);
  }
  root.prepend(node("p","Select up to four images in displayed order.","muted"));
@@ -131,7 +133,7 @@ form("render-form",async d=>{
  const ids=d.getAll("image_ids");if(ids.length<1||ids.length>4)throw Error("Choose one to four images.");
  $("render-status").textContent="Rendering and saving your MP4…";
  try{
-  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),caption:d.get("caption"),authorized:d.has("authorized")}});
+  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),authorized:d.has("authorized")}});
   $("render-result").textContent=v.title+" · "+v.duration_seconds+" seconds · Saved to media library";
   $("render-open-media").hidden=false;
   $("render-status").textContent="Video saved.";

@@ -2,6 +2,8 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 import shutil
+import subprocess
+import json
 import pytest
 from PIL import Image
 from fastapi import HTTPException
@@ -39,8 +41,8 @@ def test_duplicate_image_rejected():
             rendering.create_video(brief,"user")
         assert exc.value.status_code==422
 
-@pytest.mark.parametrize("layout,size",[("landscape",(1280,720)),("portrait",(720,1280))])
-def test_slide_size_and_mp4(tmp_path,layout,size):
+@pytest.mark.parametrize("layout,size,motion,seconds",[("landscape",(1280,720),"zoom",3),("portrait",(720,1280),"drift",4),("landscape",(1280,720),"still",5)])
+def test_slide_size_and_mp4(tmp_path,layout,size,motion,seconds):
     if not shutil.which("ffmpeg") or not Path(rendering.FONT).exists():
         pytest.skip("FFmpeg and fonts required")
     source=tmp_path/"source.png"
@@ -50,9 +52,14 @@ def test_slide_size_and_mp4(tmp_path,layout,size):
     with Image.open(slide) as img:
         assert img.size==size
     output=tmp_path/"video.mp4"
-    rendering.render_slides([slide],output)
+    rendering.render_slides([slide],output,layout,motion,seconds)
     assert output.stat().st_size>1000
     assert output.read_bytes()[4:8]==b"ftyp"
+    probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(output)]))
+    stream=probe["streams"][0]
+    assert (stream["width"],stream["height"])==size
+    assert abs(float(probe["format"]["duration"])-seconds)<0.1
+    assert stream["codec_name"]=="h264"
 
 def test_render_requires_sign_in():
     with TestClient(app) as client:
