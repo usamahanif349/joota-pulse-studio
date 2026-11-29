@@ -22,6 +22,8 @@ from fastapi.responses import FileResponse
 from auth import router as auth_router
 
 app.include_router(auth_router)
+from content import router as content_router
+app.include_router(content_router)
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/assets",StaticFiles(directory=STATIC),name="assets")
 
