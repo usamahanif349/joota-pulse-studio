@@ -35,7 +35,7 @@ function saveSession(s){session=s;sessionStorage.removeItem("jp_session")}
 function showAuth(){$("auth").hidden=false;$("workspace").hidden=true}
 async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh()}
 async function authenticate(signup){const f=$("login-form");if(!f.reportValidity())return;const data=Object.fromEntries(new FormData(f));const s=await request(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",body:data});f.elements.password.value="";if(s.access_token){saveSession(s);await enter()}else notify("Check your email to confirm registration. Then sign in.")}
-function go(page){for(const p of Object.keys(pages))$(p).hidden=p!==page;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===page));$("page-title").textContent=pages[page][0];$("page-subtitle").textContent=pages[page][1]}
+function go(page){for(const p of Object.keys(pages))$(p).hidden=p!==page;document.querySelectorAll("[data-page]").forEach(b=>{const active=b.dataset.page===page;b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});$("page-title").textContent=pages[page][0];$("page-subtitle").textContent=pages[page][1]}
 function fill(select,rows,label){const prev=select.value;select.replaceChildren(new Option("Select…",""));for(const row of rows)select.add(new Option(label(row),row.id));if([...select.options].some(o=>o.value===prev))select.value=prev}
 function list(id,rows,render,empty){const root=$(id);root.replaceChildren();if(!rows.length)root.append(node("p",empty,"muted"));for(const row of rows)root.append(render(row))}
 function item(title,detail){const e=node("div",null,"item");e.append(node("h3",title),node("p",detail));return e}
@@ -51,9 +51,26 @@ async function refresh(){
  fill($("media-filter"),products,p=>p.name+" · "+brandName(p.brand_id));$("media-filter").options[0].text="All products";renderVideos();
  list("channel-list",channels,c=>item(c.channel_name,c.is_active?"Connected":"Inactive"),"Connect a YouTube channel to start publishing.");
  const renderSchedule=s=>{const e=item(s.title,date(s.scheduled_at)+" · "+s.visibility);e.append(node("span",s.status,"pill "+s.status));const buttons=[action("Activity",async()=>{const rows=await request("/api/schedules/"+s.id+"/logs");$("logs-panel").hidden=false;list("logs-list",rows,l=>item(l.event,date(l.created_at)+" · "+(l.message||"")),"No activity yet.");go("calendar")})];if(["draft","scheduled"].includes(s.status)){buttons.push(action("Edit",async()=>{await editSchedule(s)}),action("Cancel",async()=>{if(confirm("Cancel this scheduled publication?")){await request("/api/schedules/"+s.id,{method:"DELETE"});await refresh()}}))}if(s.youtube_video_id){const a=node("a","Open on YouTube");a.href="https://www.youtube.com/watch?v="+encodeURIComponent(s.youtube_video_id);a.target="_blank";a.rel="noopener";buttons.push(a)}if(s.last_error)e.append(node("p",s.last_error));actions(e,...buttons);return e};
- list("schedule-list",schedules,renderSchedule,"No scheduled publications.");
- list("upcoming",schedules.filter(s=>s.status==="scheduled").sort((a,b)=>new Date(a.scheduled_at)-new Date(b.scheduled_at)).slice(0,5),renderSchedule,"Nothing scheduled yet.");
+ const filter=$("schedule-filter");
+ const showQueue=()=>list("schedule-list",schedules.filter(s=>!filter.value||s.status===filter.value),renderSchedule,"No publications match this filter.");
+ filter.onchange=showQueue;showQueue();
+ const upcoming=schedules.filter(s=>s.status==="scheduled").sort((a,b)=>new Date(a.scheduled_at)-new Date(b.scheduled_at));
+ list("upcoming",upcoming.slice(0,5),renderSchedule,"Nothing scheduled yet.");
+ $("next-title").textContent=upcoming[0]?.title||"No upcoming posts";
+ $("next-time").textContent=upcoming[0]?date(upcoming[0].scheduled_at)+" · "+upcoming[0].visibility:"Schedule a video to get started.";
+ renderPipeline(schedules);
  if($("image-form").elements.product_id.value)await loadImages($("image-form").elements.product_id.value)
+}
+function renderPipeline(rows){
+ const groups=[["Scheduled",["scheduled"]],["In progress",["uploading","processing"]],["Published",["published"]],["Needs attention",["failed","needs_review"]],["Other",["draft","cancelled"]]];
+ $("pipeline-summary").textContent=rows.length?rows.length+" total publication records":"No publications yet.";
+ $("pipeline").replaceChildren(...groups.map(([label,statuses])=>{
+  const count=rows.filter(r=>statuses.includes(r.status)).length;
+  const line=node("div",null,"pipeline-row"),head=node("div",null,"pipeline-label"),bar=node("progress");
+  head.append(node("span",label),node("strong",count));
+  bar.max=Math.max(rows.length,1);bar.value=count;bar.setAttribute("aria-label",label+": "+count+" of "+rows.length);
+  line.append(head,bar);return line;
+ }));
 }
 function renderVideos(){
  const query=$("media-search").value.trim().toLowerCase(),product=$("media-filter").value;
