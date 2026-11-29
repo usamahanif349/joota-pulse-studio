@@ -1,12 +1,12 @@
 const $=id=>document.getElementById(id);
 let session=null,brands=[],products=[],videos=[],channels=[],schedules=[],images=[],editingProduct=null,editingSchedule=null,editingVideo=null,config=null;
-const pages={overview:["Overview","Your content pipeline at a glance."],products:["Product studio","Manage products and upload images from different angles."],media:["Media library","Upload and preview finished promotional videos."],content:["Content assistant","Create and review campaign copy before scheduling."],calendar:["Publishing calendar","Schedule content and monitor automation."],channels:["YouTube channels","Manage your authorized publishing destinations."]};
+const pages={overview:["Overview","Your content pipeline at a glance."],products:["Product studio","Manage products and upload images from different angles."],media:["Media library","Upload and preview finished promotional videos."],render:["Video creator","Turn your product images into a branded promotional MP4."],content:["Content assistant","Create and review campaign copy before scheduling."],calendar:["Publishing calendar","Schedule content and monitor automation."],channels:["YouTube channels","Manage your authorized publishing destinations."]};
 function notify(message,error=false){$("notice").textContent=message;$("notice").className=error?"error":"";$("notice").hidden=false;clearTimeout(notify.timer);notify.timer=setTimeout(()=>$("notice").hidden=true,7000)}
 function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function action(label,fn){const b=node("button",label);b.type="button";b.onclick=()=>run(fn,b);return b}
 async function run(fn,b){if(b)b.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{if(b)b.disabled=false}}
 let refreshing=null, signingOut=false;
-function clearSession(){session=null;contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
+function clearSession(){session=null;renderEnabled=false;$("render-submit").disabled=true;$("render-form").reset();$("render-images").replaceChildren();$("render-preview").pause();$("render-preview").removeAttribute("src");$("render-preview").load();$("render-preview").hidden=true;$("render-open-media").hidden=true;$("render-result").textContent="Your finished video will appear here and in the media library.";contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
 async function refreshSession(){
  if(signingOut)throw Error("Signed out");
  if(!refreshing)refreshing=(async()=>{
@@ -33,7 +33,7 @@ async function request(path,options={}){
 }
 function saveSession(s){session=s;sessionStorage.removeItem("jp_session")}
 function showAuth(){$("auth").hidden=false;$("workspace").hidden=true}
-async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh();try{const c=await request("/api/content/capabilities");$("ai-option").disabled=!c.ai_enabled}catch(e){$("ai-option").disabled=true}}
+async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh();try{const r=await request("/api/render/capabilities");renderEnabled=r.enabled;$("render-submit").disabled=!renderEnabled;$("render-status").textContent=renderEnabled?"Pilot ready. Select up to four images.":"Rendering is not enabled for this account."}catch(e){renderEnabled=false;$("render-submit").disabled=true;$("render-status").textContent="Renderer unavailable."}try{const c=await request("/api/content/capabilities");$("ai-option").disabled=!c.ai_enabled}catch(e){$("ai-option").disabled=true}}
 async function authenticate(signup){const f=$("login-form");if(!f.reportValidity())return;const data=Object.fromEntries(new FormData(f));const s=await request(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",body:data});f.elements.password.value="";if(s.access_token){saveSession(s);await enter()}else notify("Check your email to confirm registration. Then sign in.")}
 function go(page){for(const p of Object.keys(pages))$(p).hidden=p!==page;document.querySelectorAll("[data-page]").forEach(b=>{const active=b.dataset.page===page;b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});$("page-title").textContent=pages[page][0];$("page-subtitle").textContent=pages[page][1]}
 function fill(select,rows,label){const prev=select.value;select.replaceChildren(new Option("Select…",""));for(const row of rows)select.add(new Option(label(row),row.id));if([...select.options].some(o=>o.value===prev))select.value=prev}
@@ -108,6 +108,37 @@ function resetProduct(){editingProduct=null;$("product-form").reset();$("product
 function resetSchedule(){editingSchedule=null;$("schedule-form").reset();$("schedule-heading").textContent="Schedule a video";$("schedule-reset").hidden=true}
 async function editSchedule(s){go("calendar");editingSchedule=s.id;const f=$("schedule-form");f.elements.video_id.value=s.video_id;const rows=await selectVideo(false)||[];for(const k of ["channel_id","title","description","visibility"])f.elements[k].value=s[k]??"";f.elements.tags.value=(s.tags||[]).join(", ");f.elements.made_for_kids.value=s.made_for_kids==null?"":String(s.made_for_kids);f.elements.thumbnail_image_id.value=rows.find(i=>i.object_key===s.thumbnail_key)?.id||"";const d=new Date(s.scheduled_at);f.elements.scheduled_at.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$("schedule-heading").textContent="Edit schedule";$("schedule-reset").hidden=false}
 function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(()=>fn(new FormData(e.currentTarget)),e.submitter)}}
+let renderEnabled=false;
+async function loadRenderImages(){
+ const id=$("render-product").value,root=$("render-images");
+ root.replaceChildren(node("p",id?"Loading images…":"Choose a product to load its images.","muted"));
+ if(!id)return;
+ const rows=await request("/api/products/"+id+"/images");
+ if($("render-product").value!==id)return;
+ root.replaceChildren();
+ if(!rows.length){root.append(node("p","Upload product images first.","muted"));return}
+ for(const row of rows){
+  const label=node("label",null,"render-check"),check=node("input");check.type="checkbox";check.name="image_ids";check.value=row.id;
+  check.onchange=()=>{if(root.querySelectorAll("input:checked").length>4){check.checked=false;notify("Select at most four images.",true)}};
+  label.append(check,node("span",row.angle||row.file_name));root.append(label);
+ }
+ root.prepend(node("p","Select up to four images in displayed order.","muted"));
+}
+$("render-product").onchange=()=>run(loadRenderImages);
+$("render-open-media").onclick=()=>go("media");
+form("render-form",async d=>{
+ if(!renderEnabled)throw Error("Rendering is not enabled.");
+ const ids=d.getAll("image_ids");if(ids.length<1||ids.length>4)throw Error("Choose one to four images.");
+ $("render-status").textContent="Rendering and saving your MP4…";
+ try{
+  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),caption:d.get("caption"),authorized:d.has("authorized")}});
+  $("render-result").textContent=v.title+" · "+v.duration_seconds+" seconds · Saved to media library";
+  $("render-open-media").hidden=false;
+  $("render-status").textContent="Video saved.";
+  await refresh();
+  const p=await request("/api/media/videos/"+v.id+"/preview");$("render-preview").src=p.url;$("render-preview").hidden=false;
+ }catch(e){$("render-status").textContent="Request ended. Check the media library before retrying.";throw e}
+});
 let contentDraft=null;
 $("content-mode").onchange=()=>{$("content-consent").hidden=$("content-mode").value!=="ai";$("content-form").elements.consent.required=$("content-mode").value==="ai"};
 form("content-form",async d=>{
