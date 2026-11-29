@@ -5,16 +5,36 @@ function notify(message,error=false){$("notice").textContent=message;$("notice")
 function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function action(label,fn){const b=node("button",label);b.type="button";b.onclick=()=>run(fn,b);return b}
 async function run(fn,b){if(b)b.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{if(b)b.disabled=false}}
-async function request(path,options={}){
- const headers={...options.headers};if(session)headers.Authorization="Bearer "+session.access_token;
- if(options.body && !(options.body instanceof FormData)){headers["Content-Type"]="application/json";options.body=JSON.stringify(options.body)}
- const r=await fetch(path,{...options,headers});let d=await r.json().catch(()=>({}));
- if(!r.ok){if(r.status===401 && session){session=null;sessionStorage.removeItem("jp_session");showAuth()}throw Error(typeof d.detail==="string"?d.detail:"Request failed ("+r.status+")")}return d
+let refreshing=null, signingOut=false;
+function clearSession(){session=null;sessionStorage.removeItem("jp_session");showAuth()}
+async function refreshSession(){
+ if(signingOut)throw Error("Signed out");
+ if(!refreshing)refreshing=(async()=>{
+  const r=await fetch("/api/auth/refresh",{method:"POST",credentials:"same-origin",cache:"no-store"});
+  if(!r.ok){if(r.status===401)clearSession();throw Error(r.status===401?"Session expired. Sign in again.":"Session service unavailable. Try again.")}
+  const data=await r.json();if(signingOut)throw Error("Signed out");session=data;return data;
+ })().finally(()=>{refreshing=null});
+ return refreshing
 }
-function saveSession(s){session=s;sessionStorage.setItem("jp_session",JSON.stringify(s))}
+async function request(path,options={}){
+ const headers={...options.headers};
+ let body=options.body;
+ if(body && !(body instanceof FormData)){headers["Content-Type"]="application/json";body=JSON.stringify(body)}
+ const authPath=path.startsWith("/api/auth/");
+ const send=()=>{const h={...headers};if(session)h.Authorization="Bearer "+session.access_token;return fetch(path,{...options,body,headers:h,credentials:"same-origin",cache:"no-store"})};
+ const previous=session?.access_token;
+ let r=await send();
+ if(r.status===401&&!authPath&&!signingOut){
+  if(!session||session.access_token===previous)await refreshSession();
+  r=await send();
+ }
+ let d=await r.json().catch(()=>({}));
+ if(!r.ok){if(r.status===401&&!authPath)clearSession();throw Error(typeof d.detail==="string"?d.detail:"Request failed ("+r.status+")")}return d
+}
+function saveSession(s){session=s;sessionStorage.removeItem("jp_session")}
 function showAuth(){$("auth").hidden=false;$("workspace").hidden=true}
 async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh()}
-async function authenticate(signup){const f=$("login-form");if(!f.reportValidity())return;const data=Object.fromEntries(new FormData(f));const s=await request(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",body:data});if(s.access_token){saveSession(s);await enter()}else notify("Check your email to confirm registration. Then sign in.")}
+async function authenticate(signup){const f=$("login-form");if(!f.reportValidity())return;const data=Object.fromEntries(new FormData(f));const s=await request(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",body:data});f.elements.password.value="";if(s.access_token){saveSession(s);await enter()}else notify("Check your email to confirm registration. Then sign in.")}
 function go(page){for(const p of Object.keys(pages))$(p).hidden=p!==page;document.querySelectorAll("[data-page]").forEach(b=>b.classList.toggle("active",b.dataset.page===page));$("page-title").textContent=pages[page][0];$("page-subtitle").textContent=pages[page][1]}
 function fill(select,rows,label){const prev=select.value;select.replaceChildren(new Option("Select…",""));for(const row of rows)select.add(new Option(label(row),row.id));if([...select.options].some(o=>o.value===prev))select.value=prev}
 function list(id,rows,render,empty){const root=$(id);root.replaceChildren();if(!rows.length)root.append(node("p",empty,"muted"));for(const row of rows)root.append(render(row))}
@@ -42,7 +62,7 @@ function resetSchedule(){editingSchedule=null;$("schedule-form").reset();$("sche
 async function editSchedule(s){go("calendar");editingSchedule=s.id;const f=$("schedule-form");f.elements.video_id.value=s.video_id;const rows=await selectVideo(false)||[];for(const k of ["channel_id","title","description","visibility"])f.elements[k].value=s[k]??"";f.elements.tags.value=(s.tags||[]).join(", ");f.elements.made_for_kids.value=s.made_for_kids==null?"":String(s.made_for_kids);f.elements.thumbnail_image_id.value=rows.find(i=>i.object_key===s.thumbnail_key)?.id||"";const d=new Date(s.scheduled_at);f.elements.scheduled_at.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$("schedule-heading").textContent="Edit schedule";$("schedule-reset").hidden=false}
 function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(()=>fn(new FormData(e.currentTarget)),e.submitter)}}
 form("login-form",()=>authenticate(false));$("signup").onclick=()=>run(()=>authenticate(true),$("signup"));
-$("logout").onclick=()=>{session=null;sessionStorage.removeItem("jp_session");location.reload()};
+$("logout").onclick=()=>run(async()=>{signingOut=true;try{if(refreshing)await refreshing.catch(()=>{});const result=await request("/api/auth/logout",{method:"POST"});clearSession();if(!result.remote_revoked)notify("Signed out locally; remote session revocation could not be confirmed.",true);else notify("Signed out.")}finally{signingOut=false}},$("logout"));
 document.querySelectorAll("[data-page],[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.page||b.dataset.go));
 $("refresh").onclick=()=>run(refresh,$("refresh"));$("product-reset").onclick=resetProduct;$("schedule-reset").onclick=resetSchedule;
 form("product-form",async d=>{const v=Object.fromEntries(d);v.brand_id=Number(v.brand_id);v.price=v.price||null;await request("/api/products"+(editingProduct?"/"+editingProduct:""),{method:editingProduct?"PUT":"POST",body:v});resetProduct();await refresh();notify("Product saved.")});
@@ -53,4 +73,4 @@ $("video-select").onchange=()=>run(selectVideo);
 form("schedule-form",async d=>{const v=Object.fromEntries(d);v.tags=v.tags.split(",").map(s=>s.trim()).filter(Boolean);v.scheduled_at=new Date(v.scheduled_at).toISOString();v.made_for_kids=v.made_for_kids==="true";v.thumbnail_image_id=v.thumbnail_image_id||null;if(v.visibility==="public"&&!confirm("Authorize automatic public publication at this time?"))return;await request("/api/schedules"+(editingSchedule?"/"+editingSchedule:""),{method:editingSchedule?"PUT":"POST",body:v});resetSchedule();await refresh();notify("Schedule saved.")});
 $("connect").onclick=()=>run(async()=>{const d=await request("/api/youtube/connect",{method:"POST"});location.assign(d.url)},$("connect"));
 $("timezone").textContent="Timezone: "+Intl.DateTimeFormat().resolvedOptions().timeZone;
-(async()=>{try{session=JSON.parse(sessionStorage.getItem("jp_session")||"null");if(session){await enter();if(new URLSearchParams(location.search).has("connected")){go("channels");history.replaceState(null,"","/");notify("YouTube channel connected.")}}}catch(e){notify(e.message,true)}})();
+(async()=>{sessionStorage.removeItem("jp_session");try{await refreshSession();await enter();if(new URLSearchParams(location.search).has("connected")){go("channels");history.replaceState(null,"","/");notify("YouTube channel connected.")}}catch(e){if(session)notify(e.message,true)}})();
