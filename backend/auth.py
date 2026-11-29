@@ -73,9 +73,9 @@ def logout(request:Request,response:Response):
         try:
             refreshed=token_request("token?grant_type=refresh_token",{"refresh_token":token})
             auth="Bearer "+refreshed["access_token"]
-        except HTTPException as exc:
-            if exc.status_code!=401:
-                raise
+        except HTTPException:
+            # Still clear the local cookie if the upstream session cannot be renewed.
+            pass
     revoked=False
     if auth.startswith("Bearer "):
         try:
