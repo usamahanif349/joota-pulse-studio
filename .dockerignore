@@ -1,0 +1,9 @@
+**
+!backend/
+!backend/**
+backend/**/__pycache__/
+backend/**/.pytest_cache/
+backend/**/.env*
+backend/**/*.json
+backend/**/*.pem
+backend/**/*.key

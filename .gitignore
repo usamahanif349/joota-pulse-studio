@@ -221,3 +221,11 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Studio credentials
+client_secret*.json
+credentials*.json
+.env.*
+!.env.example
+*.pem
+*.key
