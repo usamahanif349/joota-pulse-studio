@@ -1,0 +1,24 @@
+from fastapi.testclient import TestClient
+from main import app
+from unittest.mock import patch
+
+client=TestClient(app)
+
+def test_dashboard():
+    r=client.get("/")
+    assert r.status_code==200
+    assert "Joota Pulse" in r.text
+    assert "Content-Security-Policy" in r.headers
+    assert client.get("/assets/studio.js").status_code==200
+    assert client.get("/assets/studio.css").status_code==200
+
+def test_login_validation():
+    assert client.post("/api/auth/login",json={"email":"x","password":"1"}).status_code==422
+
+def test_login_returns_no_refresh_token():
+    with patch("auth.settings",return_value={"SUPABASE_URL":"https://example.com","SUPABASE_PUBLISHABLE_KEY":"public"}),patch("auth.httpx.post") as post:
+        post.return_value.status_code=200
+        post.return_value.json.return_value={"access_token":"test","refresh_token":"private","user":{"email":"test@example.com"}}
+        r=client.post("/api/auth/login",json={"email":"test@example.com","password":"testpassword"})
+        assert r.status_code==200
+        assert "refresh_token" not in r.json()
