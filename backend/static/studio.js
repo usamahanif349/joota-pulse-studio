@@ -1,12 +1,12 @@
 const $=id=>document.getElementById(id);
 let session=null,brands=[],products=[],videos=[],channels=[],schedules=[],images=[],editingProduct=null,editingSchedule=null,editingVideo=null,config=null;
-const pages={overview:["Overview","Your content pipeline at a glance."],products:["Product studio","Manage products and upload images from different angles."],media:["Media library","Upload and preview finished promotional videos."],calendar:["Publishing calendar","Schedule content and monitor automation."],channels:["YouTube channels","Manage your authorized publishing destinations."]};
+const pages={overview:["Overview","Your content pipeline at a glance."],products:["Product studio","Manage products and upload images from different angles."],media:["Media library","Upload and preview finished promotional videos."],content:["Content assistant","Create and review campaign copy before scheduling."],calendar:["Publishing calendar","Schedule content and monitor automation."],channels:["YouTube channels","Manage your authorized publishing destinations."]};
 function notify(message,error=false){$("notice").textContent=message;$("notice").className=error?"error":"";$("notice").hidden=false;clearTimeout(notify.timer);notify.timer=setTimeout(()=>$("notice").hidden=true,7000)}
 function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function action(label,fn){const b=node("button",label);b.type="button";b.onclick=()=>run(fn,b);return b}
 async function run(fn,b){if(b)b.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{if(b)b.disabled=false}}
 let refreshing=null, signingOut=false;
-function clearSession(){session=null;sessionStorage.removeItem("jp_session");showAuth()}
+function clearSession(){session=null;contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
 async function refreshSession(){
  if(signingOut)throw Error("Signed out");
  if(!refreshing)refreshing=(async()=>{
@@ -33,7 +33,7 @@ async function request(path,options={}){
 }
 function saveSession(s){session=s;sessionStorage.removeItem("jp_session")}
 function showAuth(){$("auth").hidden=false;$("workspace").hidden=true}
-async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh()}
+async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh();try{const c=await request("/api/content/capabilities");$("ai-option").disabled=!c.ai_enabled}catch(e){$("ai-option").disabled=true}}
 async function authenticate(signup){const f=$("login-form");if(!f.reportValidity())return;const data=Object.fromEntries(new FormData(f));const s=await request(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",body:data});f.elements.password.value="";if(s.access_token){saveSession(s);await enter()}else notify("Check your email to confirm registration. Then sign in.")}
 function go(page){for(const p of Object.keys(pages))$(p).hidden=p!==page;document.querySelectorAll("[data-page]").forEach(b=>{const active=b.dataset.page===page;b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});$("page-title").textContent=pages[page][0];$("page-subtitle").textContent=pages[page][1]}
 function fill(select,rows,label){const prev=select.value;select.replaceChildren(new Option("Select…",""));for(const row of rows)select.add(new Option(label(row),row.id));if([...select.options].some(o=>o.value===prev))select.value=prev}
@@ -107,6 +107,23 @@ function resetProduct(){editingProduct=null;$("product-form").reset();$("product
 function resetSchedule(){editingSchedule=null;$("schedule-form").reset();$("schedule-heading").textContent="Schedule a video";$("schedule-reset").hidden=true}
 async function editSchedule(s){go("calendar");editingSchedule=s.id;const f=$("schedule-form");f.elements.video_id.value=s.video_id;const rows=await selectVideo(false)||[];for(const k of ["channel_id","title","description","visibility"])f.elements[k].value=s[k]??"";f.elements.tags.value=(s.tags||[]).join(", ");f.elements.made_for_kids.value=s.made_for_kids==null?"":String(s.made_for_kids);f.elements.thumbnail_image_id.value=rows.find(i=>i.object_key===s.thumbnail_key)?.id||"";const d=new Date(s.scheduled_at);f.elements.scheduled_at.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$("schedule-heading").textContent="Edit schedule";$("schedule-reset").hidden=false}
 function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(()=>fn(new FormData(e.currentTarget)),e.submitter)}}
+let contentDraft=null;
+$("content-mode").onchange=()=>{$("content-consent").hidden=$("content-mode").value!=="ai";$("content-form").elements.consent.required=$("content-mode").value==="ai"};
+form("content-form",async d=>{
+ const v=Object.fromEntries(d);v.consent=d.has("consent");const result=await request("/api/content/draft",{method:"POST",body:v});
+ contentDraft=result;$("draft-source").textContent=result.source==="gemini"?"Gemini AI draft · Review before use":"Local template · No AI service used";
+ $("draft-title").value=result.draft.title;$("draft-description").value=result.draft.description;$("draft-tags").value=result.draft.tags.join(", ");$("draft-script").value=result.draft.script;
+ fill($("draft-video"),videos.filter(v=>v.product_id===result.product_id),v=>v.title);$("draft-panel").hidden=false;
+});
+$("draft-apply").onclick=()=>run(async()=>{
+ if(!contentDraft)throw Error("Generate a draft first.");
+ const video=videos.find(v=>v.id===$("draft-video").value&&v.product_id===contentDraft.product_id);
+ if(!video)throw Error("Select an uploaded video from this product.");
+ const title=$("draft-title").value.trim(),description=$("draft-description").value,tags=$("draft-tags").value;
+ if(!title||title.length>100||description.length>5000||tags.length>500)throw Error("Review title, description and tags.");
+ resetSchedule();go("calendar");$("video-select").value=video.id;await selectVideo(false);
+ const f=$("schedule-form");f.elements.title.value=title;f.elements.description.value=description;f.elements.tags.value=tags;notify("Draft copied. Choose channel, time, audience and visibility before saving.");
+},$("draft-apply"));
 form("login-form",()=>authenticate(false));$("signup").onclick=()=>run(()=>authenticate(true),$("signup"));
 $("logout").onclick=()=>run(async()=>{signingOut=true;try{if(refreshing)await refreshing.catch(()=>{});const result=await request("/api/auth/logout",{method:"POST"});clearSession();if(!result.remote_revoked)notify("Signed out locally; remote session revocation could not be confirmed.",true);else notify("Signed out.")}finally{signingOut=false}},$("logout"));
 document.querySelectorAll("[data-page],[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.page||b.dataset.go));
