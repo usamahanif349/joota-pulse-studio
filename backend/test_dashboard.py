@@ -19,6 +19,8 @@ def test_login_returns_no_refresh_token():
     with patch("auth.settings",return_value={"SUPABASE_URL":"https://example.com","SUPABASE_PUBLISHABLE_KEY":"public"}),patch("auth.httpx.post") as post:
         post.return_value.status_code=200
         post.return_value.json.return_value={"access_token":"test","refresh_token":"private","user":{"email":"test@example.com"}}
-        r=client.post("/api/auth/login",json={"email":"test@example.com","password":"testpassword"})
+        r=client.post("/api/auth/login",headers={"Origin":"http://localhost:8000"},json={"email":"test@example.com","password":"testpassword"})
         assert r.status_code==200
         assert "refresh_token" not in r.json()
+        assert "HttpOnly" in r.headers["set-cookie"]
+        assert "SameSite=strict" in r.headers["set-cookie"]
