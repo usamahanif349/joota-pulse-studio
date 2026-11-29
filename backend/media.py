@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import BaseModel, Field
 from core import current_user, db, owned, storage, settings
 
 router=APIRouter(prefix="/api")
@@ -75,3 +76,29 @@ def preview(kind:str,item_id:UUID,user:User):
     if not table: raise HTTPException(404,"Media not found")
     row=owned(table,user,item_id)
     return {"url":storage().generate_presigned_url("get_object",Params={"Bucket":settings()["R2_BUCKET"],"Key":row["object_key"]},ExpiresIn=300)}
+
+class ImageMetadata(BaseModel):
+    angle:str=Field(default="",max_length=100)
+
+class VideoMetadata(BaseModel):
+    title:str=Field(min_length=1,max_length=100)
+    description:str=Field(default="",max_length=5000)
+    tags:list[str]=Field(default_factory=list,max_length=30)
+
+@router.patch("/media/images/{item_id}")
+def update_image(item_id:UUID,data:ImageMetadata,user:User):
+    owned("product_images",user,item_id)
+    rows=db("PATCH","product_images",{"id":"eq."+str(item_id),"user_id":"eq."+user},{"angle":data.angle.strip()})
+    if not rows: raise HTTPException(404,"Record not found")
+    return rows[0]
+
+@router.patch("/media/videos/{item_id}")
+def update_video(item_id:UUID,data:VideoMetadata,user:User):
+    owned("videos",user,item_id)
+    title=data.title.strip()
+    tags=list(dict.fromkeys(t.strip() for t in data.tags if t.strip()))
+    if not title or any(c in title+data.description for c in "<>") or sum(len(t)+3 for t in tags)>500:
+        raise HTTPException(422,"Invalid title, description or tags")
+    rows=db("PATCH","videos",{"id":"eq."+str(item_id),"user_id":"eq."+user},{"title":title,"description":data.description,"tags":tags})
+    if not rows: raise HTTPException(404,"Record not found")
+    return rows[0]
