@@ -3,6 +3,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+from isolation import fingerprint, MODEL
 import tempfile
 import time
 from collections import deque
@@ -12,7 +14,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 from core import current_user, owned, db, storage, settings
 from media import persist
 
@@ -32,6 +34,7 @@ class RenderBrief(BaseModel):
     caption:str=Field(default="Product showcase",max_length=70)
     motion:Literal["zoom","drift","still"]="zoom"
     seconds_per_image:Literal[3,4,5]=3
+    isolate_product:bool=False
     authorized:bool=False
 
 def enabled(user):
@@ -40,7 +43,7 @@ def enabled(user):
 
 @router.get("/capabilities")
 def capabilities(user:User):
-    return {"enabled":enabled(user),"max_images":4,"seconds_per_image":3,"durations":[3,4,5],"motions":["zoom","drift","still"]}
+    return {"enabled":enabled(user),"max_images":4,"seconds_per_image":3,"durations":[3,4,5],"motions":["zoom","drift","still"],"isolation_enabled":enabled(user) and MODEL.is_file()}
 
 def fit_text(draw,text,font_path,size,width):
     text=" ".join(text.split())
@@ -70,8 +73,15 @@ def make_slide(source,destination,name,brand,caption,layout,theme,index,total):
         if original.width*original.height>24_000_000:
             raise ValueError("Image too large")
         image=ImageOps.exif_transpose(original).convert("RGBA")
-        image.thumbnail((int(pw*.82),int(ph*.82)),Image.Resampling.LANCZOS)
-        canvas.paste(image,(px+(pw-image.width)//2,py+(ph-image.height)//2),image)
+        transparent=image.getchannel("A").getextrema()[0]<240
+        image.thumbnail((int(pw*.86),int(ph*.82)),Image.Resampling.LANCZOS)
+        ix,iy=px+(pw-image.width)//2,py+(ph-image.height)//2
+        if transparent:
+            shadow=Image.new("RGBA",canvas.size)
+            shadow.paste((0,0,0,110),(ix+8,iy+16,ix+8+image.width,iy+16+image.height),image.getchannel("A").point(lambda p:int(p*.45)))
+            canvas=Image.alpha_composite(canvas.convert("RGBA"),shadow.filter(ImageFilter.GaussianBlur(15))).convert("RGB")
+            draw=ImageDraw.Draw(canvas)
+        canvas.paste(image,(ix,iy),image)
     def text(value,y,size,font_path,color,width,x=48):
         label,font=fit_text(draw,str(value),font_path,size,width)
         draw.text((x,y),label,font=font,fill=color)
@@ -129,6 +139,8 @@ def create_video(brief:RenderBrief,user:User):
         raise HTTPException(403,"Video rendering is not enabled for this account")
     if not brief.authorized:
         raise HTTPException(422,"Confirm permission to use the selected images")
+    if brief.isolate_product and (not MODEL.is_file() or len(brief.image_ids)>2):
+        raise HTTPException(422,"Product isolation pilot requires an available model and at most two images")
     if len(set(brief.image_ids))!=len(brief.image_ids):
         raise HTTPException(422,"Select distinct images")
     product=owned("products",user,brief.product_id)
@@ -150,6 +162,8 @@ def create_video(brief:RenderBrief,user:User):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             slides=[]
+            sources=[]
+            fingerprints=set()
             client=storage()
             bucket=settings()["R2_BUCKET"]
             for index,row in enumerate(rows):
@@ -164,6 +178,23 @@ def create_video(brief:RenderBrief,user:User):
                     stream.close()
                 if len(data)>10*1024**2: raise ValueError("Image exceeds size limit")
                 source.write_bytes(data)
+                with Image.open(source) as image:
+                    if image.width*image.height>24_000_000:
+                        raise ValueError("Image too large")
+                    digest=fingerprint(image)
+                if digest in fingerprints:
+                    raise HTTPException(422,"Duplicate image content selected. Choose different product views.")
+                fingerprints.add(digest)
+                sources.append(source)
+            for index,source in enumerate(sources):
+                slide=root/f"slide-{index}.png"
+                if brief.isolate_product:
+                    cutout=root/f"cutout-{index}.png"
+                    try:
+                        subprocess.run([sys.executable,str(Path(__file__).with_name("isolation.py")),str(source),str(cutout)],check=True,timeout=15,capture_output=True)
+                    except (OSError,subprocess.SubprocessError):
+                        raise HTTPException(422,"Product isolation failed or timed out. Try original images instead.")
+                    source=cutout
                 make_slide(source,slide,product["name"],brand,brief.caption,brief.layout,brief.theme,index,len(rows))
                 slides.append(slide)
             output=root/"showcase.mp4"
