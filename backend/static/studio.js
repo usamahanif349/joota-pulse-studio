@@ -33,7 +33,7 @@ async function request(path,options={}){
 }
 function saveSession(s){session=s;sessionStorage.removeItem("jp_session")}
 function showAuth(){$("auth").hidden=false;$("workspace").hidden=true}
-async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh();try{const r=await request("/api/render/capabilities");renderEnabled=r.enabled;$("render-submit").disabled=!renderEnabled;$("render-status").textContent=renderEnabled?"Pilot ready. Select up to four images.":"Rendering is not enabled for this account."}catch(e){renderEnabled=false;$("render-submit").disabled=true;$("render-status").textContent="Renderer unavailable."}try{const c=await request("/api/content/capabilities");$("ai-option").disabled=!c.ai_enabled}catch(e){$("ai-option").disabled=true}}
+async function enter(){$("auth").hidden=true;$("workspace").hidden=false;$("user-email").textContent=session.user?.email||"";await refresh();try{const r=await request("/api/render/capabilities");renderEnabled=r.enabled;$("isolate-product").disabled=!r.isolation_enabled;$("isolation-note").textContent=r.isolation_enabled?"AI removes the background locally. Select up to two images; review edges before use.":"AI isolation is unavailable. Original-image rendering is still available.";$("render-submit").disabled=!renderEnabled;$("render-status").textContent=renderEnabled?"Pilot ready. Select up to four images.":"Rendering is not enabled for this account."}catch(e){renderEnabled=false;$("render-submit").disabled=true;$("render-status").textContent="Renderer unavailable."}try{const c=await request("/api/content/capabilities");$("ai-option").disabled=!c.ai_enabled}catch(e){$("ai-option").disabled=true}}
 async function authenticate(signup){const f=$("login-form");if(!f.reportValidity())return;const data=Object.fromEntries(new FormData(f));const s=await request(signup?"/api/auth/signup":"/api/auth/login",{method:"POST",body:data});f.elements.password.value="";if(s.access_token){saveSession(s);await enter()}else notify("Check your email to confirm registration. Then sign in.")}
 function go(page){for(const p of Object.keys(pages))$(p).hidden=p!==page;document.querySelectorAll("[data-page]").forEach(b=>{const active=b.dataset.page===page;b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current")});$("page-title").textContent=pages[page][0];$("page-subtitle").textContent=pages[page][1]}
 function fill(select,rows,label){const prev=select.value;select.replaceChildren(new Option("Select…",""));for(const row of rows)select.add(new Option(label(row),row.id));if([...select.options].some(o=>o.value===prev))select.value=prev}
@@ -130,10 +130,10 @@ $("render-product").onchange=()=>run(loadRenderImages);
 $("render-open-media").onclick=()=>go("media");
 form("render-form",async d=>{
  if(!renderEnabled)throw Error("Rendering is not enabled.");
- const ids=d.getAll("image_ids");if(ids.length<1||ids.length>4)throw Error("Choose one to four images.");
+ const ids=d.getAll("image_ids");if(ids.length<1||ids.length>4)throw Error("Choose one to four images.");if(d.has("isolate_product")&&ids.length>2)throw Error("AI product isolation supports up to two images in this pilot.");
  $("render-status").textContent="Rendering and saving your MP4…";
  try{
-  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),authorized:d.has("authorized")}});
+  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),isolate_product:d.has("isolate_product"),authorized:d.has("authorized")}});
   $("render-result").textContent=v.title+" · "+v.duration_seconds+" seconds · Saved to media library";
   $("render-open-media").hidden=false;
   $("render-status").textContent="Video saved.";
