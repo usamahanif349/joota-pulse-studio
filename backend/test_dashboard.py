@@ -24,3 +24,11 @@ def test_login_returns_no_refresh_token():
         assert "refresh_token" not in r.json()
         assert "HttpOnly" in r.headers["set-cookie"]
         assert "SameSite=strict" in r.headers["set-cookie"]
+
+def test_dashboard_pipeline_controls():
+    html=client.get("/").text
+    for control in ("next-title","next-time","pipeline","pipeline-summary","schedule-filter","media-search","video-reset"):
+        assert f'id="{control}"' in html
+    js=client.get("/assets/studio.js").text
+    assert "renderPipeline(schedules)" in js
+    assert "filter.onchange=showQueue" in js
