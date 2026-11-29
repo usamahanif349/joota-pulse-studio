@@ -133,7 +133,7 @@ form("render-form",async d=>{
  const ids=d.getAll("image_ids");if(ids.length<1||ids.length>4)throw Error("Choose one to four images.");if(d.has("isolate_product")&&ids.length>2)throw Error("AI product isolation supports up to two images in this pilot.");
  $("render-status").textContent="Rendering and saving your MP4…";
  try{
-  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),isolate_product:d.has("isolate_product"),authorized:d.has("authorized")}});
+  const v=await request("/api/render/video",{method:"POST",body:{product_id:d.get("product_id"),image_ids:ids,layout:d.get("layout"),theme:d.get("theme"),composition:d.get("composition"),closing_cta:d.get("closing_cta"),motion:d.get("motion"),seconds_per_image:Number(d.get("seconds_per_image")),caption:d.get("caption"),isolate_product:d.has("isolate_product"),authorized:d.has("authorized")}});
   $("render-result").textContent=v.title+" · "+v.duration_seconds+" seconds · Saved to media library";
   $("render-open-media").hidden=false;
   $("render-status").textContent="Video saved.";
