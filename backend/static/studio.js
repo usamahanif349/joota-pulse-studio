@@ -6,7 +6,7 @@ function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.
 function action(label,fn){const b=node("button",label);b.type="button";b.onclick=()=>run(fn,b);return b}
 async function run(fn,b){if(b)b.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{if(b)b.disabled=false}}
 let refreshing=null, signingOut=false;
-function clearSession(){session=null;contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
+function clearSession(){session=null;contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
 async function refreshSession(){
  if(signingOut)throw Error("Signed out");
  if(!refreshing)refreshing=(async()=>{
@@ -45,6 +45,7 @@ function brandName(id){return brands.find(b=>b.id===id)?.name||"Brand"}
 async function refresh(){
  [brands,products,videos,channels,schedules]=await Promise.all(["brands","products","videos","channels","schedules"].map(p=>request("/api/"+p)));
  fill($("brand-select"),brands,b=>b.name);document.querySelectorAll(".product-select").forEach(s=>fill(s,products,p=>p.name+" · "+brandName(p.brand_id)));
+ if(contentDraft)fill($("draft-video"),videos.filter(v=>v.product_id===contentDraft.product_id),v=>v.title);
  fill($("video-select"),videos,v=>v.title);fill($("channel-select"),channels.filter(c=>c.is_active),c=>c.channel_name);
  $("metrics").replaceChildren(...[["Products",products.length],["Videos",videos.length],["Scheduled",schedules.filter(s=>s.status==="scheduled").length],["Published",schedules.filter(s=>s.status==="published").length]].map(([label,n])=>{const e=node("div",null,"metric");e.append(node("strong",n),node("span",label));return e}));
  list("product-list",products,p=>{const e=item(p.name,brandName(p.brand_id)+" · "+(p.category||"Product")+(p.price!=null?" · PKR "+p.price:""));actions(e,action("Edit",async()=>{editingProduct=p.id;const f=$("product-form");for(const k of ["brand_id","name","category","description","price"])f.elements[k].value=p[k]??"";$("product-form-heading").textContent="Edit product";$("product-reset").hidden=false}),action("View images",async()=>{$("image-form").elements.product_id.value=p.id;await loadImages(p.id)}));return e},"No products yet.");
