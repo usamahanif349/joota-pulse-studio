@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, ImageColor
 from core import current_user, owned, db, storage, settings
 from media import persist
+from audio_engine import mux_music
 
 router=APIRouter(prefix="/api/render")
 User=Annotated[str,Depends(current_user)]
@@ -36,6 +37,8 @@ class RenderBrief(BaseModel):
     seconds_per_image:Literal[3,4,5]=3
     composition:Literal["classic","cinematic"]="classic"
     closing_cta:str=Field(default="",max_length=60)
+    music:Literal["silent","luxury","energetic","minimal","cinematic"]="silent"
+    music_volume:int=Field(default=35,ge=0,le=100)
     isolate_product:bool=False
     authorized:bool=False
 
@@ -296,6 +299,10 @@ def create_video(brief:RenderBrief,user:User):
                 slides.append(slide)
             output=root/"showcase.mp4"
             render_slides(slides,output,brief.layout,brief.motion,brief.seconds_per_image,brief.composition,text_layers or None)
+            if brief.music!="silent" and brief.music_volume>0:
+                final=root/"showcase-audio.mp4"
+                mux_music(output,final,brief.music,brief.seconds_per_image*len(rows),brief.music_volume)
+                output=final
             key=f"{user}/{brief.product_id}/videos/{uuid4()}.mp4"
             client.upload_file(str(output),bucket,key,ExtraArgs={"ContentType":"video/mp4"})
             return persist("videos",{"user_id":user,"product_id":str(brief.product_id),"object_key":key,"file_name":"studio-showcase.mp4","file_size":output.stat().st_size,"duration_seconds":brief.seconds_per_image*len(rows),"title":title,"description":"Image-based product showcase rendered in Joota Pulse Studio. Review before publishing.","tags":[]})
