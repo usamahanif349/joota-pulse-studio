@@ -18,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, ImageColor
 from core import current_user, owned, db, storage, settings
 from media import persist
 from audio_engine import mux_music
+from voiceover import speech_enabled, request_speech, mix_voiceover
 
 router=APIRouter(prefix="/api/render")
 User=Annotated[str,Depends(current_user)]
@@ -39,6 +40,10 @@ class RenderBrief(BaseModel):
     closing_cta:str=Field(default="",max_length=60)
     music:Literal["silent","luxury","energetic","minimal","cinematic"]="silent"
     music_volume:int=Field(default=35,ge=0,le=100)
+    narration:str=Field(default="",max_length=300)
+    narration_language:Literal["English","Urdu"]="English"
+    narration_voice:Literal["warm","deep"]="warm"
+    narration_consent:bool=False
     isolate_product:bool=False
     authorized:bool=False
 
@@ -48,7 +53,7 @@ def enabled(user):
 
 @router.get("/capabilities")
 def capabilities(user:User):
-    return {"enabled":enabled(user),"max_images":4,"seconds_per_image":3,"durations":[3,4,5],"motions":["zoom","drift","still"],"isolation_enabled":enabled(user) and MODEL.is_file()}
+    return {"enabled":enabled(user),"max_images":4,"seconds_per_image":3,"durations":[3,4,5],"motions":["zoom","drift","still"],"isolation_enabled":enabled(user) and MODEL.is_file(),"voiceover_enabled":enabled(user) and speech_enabled(user)}
 
 def fit_text(draw,text,font_path,size,width):
     text=" ".join(text.split())
@@ -231,6 +236,11 @@ def render_slides(slides,output,layout="landscape",motion="zoom",seconds=3,compo
 def create_video(brief:RenderBrief,user:User):
     if not enabled(user):
         raise HTTPException(403,"Video rendering is not enabled for this account")
+    if brief.narration.strip():
+        if not speech_enabled(user):
+            raise HTTPException(403,"Voiceover is not enabled for this account")
+        if not brief.narration_consent:
+            raise HTTPException(422,"Confirm permission to send narration text to Google")
     if not brief.authorized:
         raise HTTPException(422,"Confirm permission to use the selected images")
     if brief.isolate_product and (not MODEL.is_file() or len(brief.image_ids)>2):
@@ -299,7 +309,12 @@ def create_video(brief:RenderBrief,user:User):
                 slides.append(slide)
             output=root/"showcase.mp4"
             render_slides(slides,output,brief.layout,brief.motion,brief.seconds_per_image,brief.composition,text_layers or None)
-            if brief.music!="silent" and brief.music_volume>0:
+            if brief.narration.strip():
+                samples=request_speech(brief.narration.strip(),brief.narration_language,brief.narration_voice,user)
+                final=root/"showcase-voice.mp4"
+                mix_voiceover(output,final,samples,brief.seconds_per_image*len(rows),brief.music,brief.music_volume)
+                output=final
+            elif brief.music!="silent" and brief.music_volume>0:
                 final=root/"showcase-audio.mp4"
                 mux_music(output,final,brief.music,brief.seconds_per_image*len(rows),brief.music_volume)
                 output=final
