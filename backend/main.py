@@ -18,7 +18,8 @@ app.include_router(schedules_router)
 
 from pathlib import Path
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
+from hashlib import sha256
 from auth import router as auth_router
 
 app.include_router(auth_router)
@@ -31,6 +32,12 @@ app.include_router(intelligence_router)
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/assets",StaticFiles(directory=STATIC),name="assets")
 
+# Each deployment uses content-versioned asset URLs to prevent stale browser JS.
+DASHBOARD_HTML = (STATIC/"index.html").read_text(encoding="utf-8")
+for asset in ("studio.js","studio.css"):
+    version=sha256((STATIC/asset).read_bytes()).hexdigest()[:16]
+    DASHBOARD_HTML=DASHBOARD_HTML.replace(f"/assets/{asset}\"",f"/assets/{asset}?v={version}\"")
+
 @app.get("/",include_in_schema=False)
 def dashboard():
-    return FileResponse(STATIC/"index.html",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+    return HTMLResponse(DASHBOARD_HTML,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https:; media-src 'self' https:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
