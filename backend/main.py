@@ -26,6 +26,8 @@ from content import router as content_router
 app.include_router(content_router)
 from rendering import router as render_router
 app.include_router(render_router)
+from intelligence import router as intelligence_router
+app.include_router(intelligence_router)
 STATIC = Path(__file__).resolve().parent / "static"
 app.mount("/assets",StaticFiles(directory=STATIC),name="assets")
 
