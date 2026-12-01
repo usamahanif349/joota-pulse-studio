@@ -1,12 +1,12 @@
 const $=id=>document.getElementById(id);
 let session=null,brands=[],products=[],videos=[],channels=[],schedules=[],images=[],editingProduct=null,editingSchedule=null,editingVideo=null,config=null;
-const pages={overview:["Overview","Your content pipeline at a glance."],products:["Product studio","Manage products and upload images from different angles."],media:["Media library","Upload and preview finished promotional videos."],render:["Video creator","Turn your product images into a branded promotional MP4."],content:["Content assistant","Create and review campaign copy before scheduling."],calendar:["Publishing calendar","Schedule content and monitor automation."],channels:["YouTube channels","Manage your authorized publishing destinations."]};
+const pages={overview:["Overview","Your content pipeline at a glance."],intelligence:["Market intelligence","Research-backed creative direction and illustrative budget scenarios."],products:["Product studio","Manage products and upload images from different angles."],media:["Media library","Upload and preview finished promotional videos."],render:["Video creator","Turn your product images into a branded promotional MP4."],content:["Content assistant","Create and review campaign copy before scheduling."],calendar:["Publishing calendar","Schedule content and monitor automation."],channels:["YouTube channels","Manage your authorized publishing destinations."]};
 function notify(message,error=false){$("notice").textContent=message;$("notice").className=error?"error":"";$("notice").hidden=false;clearTimeout(notify.timer);notify.timer=setTimeout(()=>$("notice").hidden=true,7000)}
 function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function action(label,fn){const b=node("button",label);b.type="button";b.onclick=()=>run(fn,b);return b}
 async function run(fn,b){if(b)b.disabled=true;try{await fn()}catch(e){notify(e.message,true)}finally{if(b)b.disabled=false}}
 let refreshing=null, signingOut=false;
-function clearSession(){session=null;$("voiceover-settings").hidden=true;$("narration-text").disabled=true;renderEnabled=false;$("render-submit").disabled=true;$("render-form").reset();updateMusicControls();$("render-images").replaceChildren();$("render-preview").pause();$("render-preview").removeAttribute("src");$("render-preview").load();$("render-preview").hidden=true;$("render-open-media").hidden=true;$("render-result").textContent="Your finished video will appear here and in the media library.";contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
+function clearSession(){session=null;activeBrief=null;$("intelligence-results").hidden=true;$("intelligence-product").replaceChildren();$("intelligence-use").disabled=true;$("voiceover-settings").hidden=true;$("narration-text").disabled=true;renderEnabled=false;$("render-submit").disabled=true;$("render-form").reset();updateMusicControls();$("render-images").replaceChildren();$("render-preview").pause();$("render-preview").removeAttribute("src");$("render-preview").load();$("render-preview").hidden=true;$("render-open-media").hidden=true;$("render-result").textContent="Your finished video will appear here and in the media library.";contentDraft=null;$("draft-panel").hidden=true;$("content-form").reset();$("content-form").elements.consent.required=false;$("content-consent").hidden=true;$("ai-option").disabled=true;$("draft-source").textContent="Generate a draft to begin.";sessionStorage.removeItem("jp_session");showAuth()}
 async function refreshSession(){
  if(signingOut)throw Error("Signed out");
  if(!refreshing)refreshing=(async()=>{
@@ -44,7 +44,7 @@ function date(value){return new Date(value).toLocaleString()}
 function brandName(id){return brands.find(b=>b.id===id)?.name||"Brand"}
 async function refresh(){
  [brands,products,videos,channels,schedules]=await Promise.all(["brands","products","videos","channels","schedules"].map(p=>request("/api/"+p)));
- fill($("brand-select"),brands,b=>b.name);document.querySelectorAll(".product-select").forEach(s=>fill(s,products,p=>p.name+" · "+brandName(p.brand_id)));
+ fill($("brand-select"),brands,b=>b.name);fill($("intelligence-brand"),brands,b=>b.name);document.querySelectorAll(".product-select").forEach(s=>fill(s,products,p=>p.name+" · "+brandName(p.brand_id)));
  if(contentDraft)fill($("draft-video"),videos.filter(v=>v.product_id===contentDraft.product_id),v=>v.title);
  fill($("video-select"),videos,v=>v.title);fill($("channel-select"),channels.filter(c=>c.is_active),c=>c.channel_name);
  $("metrics").replaceChildren(...[["Products",products.length],["Videos",videos.length],["Scheduled",schedules.filter(s=>s.status==="scheduled").length],["Published",schedules.filter(s=>s.status==="published").length]].map(([label,n])=>{const e=node("div",null,"metric");e.append(node("strong",n),node("span",label));return e}));
@@ -108,6 +108,35 @@ function resetProduct(){editingProduct=null;$("product-form").reset();$("product
 function resetSchedule(){editingSchedule=null;$("schedule-form").reset();$("schedule-heading").textContent="Schedule a video";$("schedule-reset").hidden=true}
 async function editSchedule(s){go("calendar");editingSchedule=s.id;const f=$("schedule-form");f.elements.video_id.value=s.video_id;const rows=await selectVideo(false)||[];for(const k of ["channel_id","title","description","visibility"])f.elements[k].value=s[k]??"";f.elements.tags.value=(s.tags||[]).join(", ");f.elements.made_for_kids.value=s.made_for_kids==null?"":String(s.made_for_kids);f.elements.thumbnail_image_id.value=rows.find(i=>i.object_key===s.thumbnail_key)?.id||"";const d=new Date(s.scheduled_at);f.elements.scheduled_at.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);$("schedule-heading").textContent="Edit schedule";$("schedule-reset").hidden=false}
 function form(id,fn){$(id).onsubmit=e=>{e.preventDefault();run(()=>fn(new FormData(e.currentTarget)),e.submitter)}}
+let activeBrief=null,briefRequest=0;
+function researchText(root,text){root.append(node("p",text,"muted"))}
+function renderBrief(data){
+ activeBrief=data;
+ const sentiment=$("intelligence-sentiment"),allocation=$("intelligence-allocation"),audience=$("intelligence-audience"),creative=$("intelligence-creative");
+ for(const e of [sentiment,allocation,audience,creative])e.replaceChildren();
+ if(data.sentiment){const v=data.sentiment;sentiment.append(item(v.positive_pct+"% positive · "+v.negative_pct+"% negative",v.reviews+" historical records"));researchText(sentiment,v.method)}else researchText(sentiment,"No Project 1 brand-specific sentiment dataset.");
+ if(data.budget){const b=data.budget;const nf=new Intl.NumberFormat("en-PK");for(const row of b.allocation){const e=item(row.platform,"PKR "+nf.format(row.amount_pkr)+" · source share "+row.source_share_pct+"%");allocation.append(e)}researchText(allocation,b.method)}else researchText(allocation,"No Project 2 simulated allocation for this brand.");
+ const a=data.audience;audience.append(item(a.answered+" of "+a.buying_questions_on_brand_videos+" buying questions answered","Across the original research sample"),item(String(a.buying_questions_on_creator_videos)+" buying questions on creator videos",a.snapshot));researchText(audience,a.action);researchText(audience,a.limitations);
+ if(data.creative){creative.append(node("h3",data.creative.angle));researchText(creative,data.creative.evidence)}else researchText(creative,"No documented brand-specific creative brief. Use the audience research as a general hypothesis.");
+ fill($("intelligence-product"),products.filter(p=>brandName(p.brand_id)===data.brand),p=>p.name);
+ $("intelligence-use").disabled=!data.creative||!$("intelligence-product").value;
+ const links=$("intelligence-sources");links.replaceChildren();
+ for(const [key,label] of [["sentiment","Sentiment research"],["budget","Budget simulation"],["audience","Audience research"],["live_audience","Open weekly audience dashboard"]]){const a=node("a",label);a.href=data.sources[key];a.target="_blank";a.rel="noopener noreferrer";links.append(a)}
+ $("intelligence-results").hidden=false;
+}
+$("intelligence-brand").onchange=()=>{briefRequest++;activeBrief=null;$("intelligence-results").hidden=true};
+$("intelligence-product").onchange=()=>{$("intelligence-use").disabled=!activeBrief?.creative||!$("intelligence-product").value};
+form("intelligence-form",async()=>{
+ const seq=++briefRequest,b=brands.find(b=>String(b.id)===$("intelligence-brand").value);
+ if(!b)throw Error("Select a brand.");
+ const data=await request("/api/intelligence/brief?brand="+encodeURIComponent(b.name)+"&budget="+encodeURIComponent($("intelligence-budget").value));
+ if(seq===briefRequest&&session)renderBrief(data)
+});
+$("intelligence-use").onclick=()=>run(async()=>{
+ const p=products.find(p=>p.id===$("intelligence-product").value);
+ if(!p||!activeBrief?.creative||brandName(p.brand_id)!==activeBrief.brand)throw Error("Select a matching product.");
+ go("render");$("render-product").value=p.id;$("render-form").elements.caption.value=activeBrief.creative.caption;await loadRenderImages();notify("Creative direction applied. Review the caption and choose images.")
+},$("intelligence-use"));
 let renderEnabled=false;
 $("narration-suggest").onclick=()=>run(async()=>{
  const p=products.find(p=>p.id===$("render-product").value);
